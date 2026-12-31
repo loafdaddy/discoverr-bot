@@ -82,12 +82,20 @@ export class SuggestionHistory {
     }
 
     try {
-      const parsed = JSON.parse(raw) as Record<string, HistoryEntry>;
-      if (parsed && typeof parsed === "object") {
-        this.entries = new Map(Object.entries(parsed));
-      } else {
-        this.entries = new Map();
+      const parsed: unknown = JSON.parse(raw);
+      // Invalid JSON structure must be treated like a parse failure before
+      // replacing the in-memory entries or allowing a later save.
+      if (
+        !parsed ||
+        typeof parsed !== "object" ||
+        Array.isArray(parsed) ||
+        Object.values(parsed).some(
+          (entry) => !entry || typeof entry !== "object" || Array.isArray(entry)
+        )
+      ) {
+        throw new Error("Expected a history object containing entry objects");
       }
+      this.entries = new Map(Object.entries(parsed as Record<string, HistoryEntry>));
     } catch (err) {
       console.warn(
         `Unable to parse suggestion history (${this.filePath}): ${(err as Error).message}. ` +

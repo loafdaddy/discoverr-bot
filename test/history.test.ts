@@ -149,4 +149,62 @@ describe("SuggestionHistory TTL", () => {
     const onDisk = await fs.readFile(filePath, "utf8");
     assert.equal(onDisk, corrupt);
   });
+
+  it("preserves malformed history files and in-memory entries", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "discoverr-history-"));
+    const filePath = path.join(dir, "suggested.json");
+    const malformed = [
+      "null",
+      "[]",
+      "42",
+      '{"movie:1": null}',
+      '{"movie:1": []}',
+      '{"movie:1": 42}',
+      '{"movie:1": "bad"}'
+    ];
+
+    try {
+      await fs.writeFile(filePath, "{}", "utf8");
+      const history = new SuggestionHistory(filePath, 0, 0);
+      await history.load();
+      history.markRequested("tv", 5, "2026-09-07");
+
+      for (const raw of malformed) {
+        await fs.writeFile(filePath, raw, "utf8");
+        await history.load();
+        assert.equal(history.has("tv:5"), true, raw);
+        assert.equal(history.size, 1, raw);
+        await history.save();
+        assert.equal(await fs.readFile(filePath, "utf8"), raw);
+      }
+
+      // After the operator repairs the file, a successful load permits writes.
+      await fs.writeFile(filePath, "{}", "utf8");
+      await history.load();
+      history.markRequested("movie", 9, "2026-09-07");
+      await history.save();
+      const recovered = JSON.parse(await fs.readFile(filePath, "utf8"));
+      assert.equal(recovered["movie:9"].requestedAt, "2026-09-07");
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("allows a fresh history instance to recover from a null entry", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "discoverr-history-"));
+    const filePath = path.join(dir, "suggested.json");
+    const corrupt = '{"movie:1":null}';
+
+    try {
+      await fs.writeFile(filePath, corrupt, "utf8");
+      const history = new SuggestionHistory(filePath, 90, 90);
+      await history.load();
+      assert.equal(history.size, 0);
+      history.markRequested("movie", 2, "2026-09-07");
+      await history.save();
+      assert.equal(await fs.readFile(filePath, "utf8"), corrupt);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
 });
